@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Glowing tree</title>
+<meta name="claude:search" content="A 3D animated glowing tree built with Three.js. Light flows through the branches while the tree slowly sways and cycles through yellow, blue, purple and red. Drag to rotate, scroll to zoom, tap to change color. Resembles a JavaScript creative-coding animation.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;background:#000;overflow:hidden}
+canvas{display:block;width:100%;height:100%;touch-action:none}
+#hint{position:fixed;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom,0px));text-align:center;font:14px/1.4 system-ui,sans-serif;color:#8a8a99;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint">Drag to rotate, scroll to zoom, tap to change color</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const canvas=document.getElementById('c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(50,1,0.1,100);
+const target=new THREE.Vector3(0,3.2,0);
+
+// seeded random
+let s=7;const rnd=()=>(s=(s*16807)%2147483647)/2147483647;
+
+const pos=[],dist=[],hgt=[],tips=[];
+function seg(a,b,da,db){pos.push(a.x,a.y,a.z,b.x,b.y,b.z);dist.push(da,db);hgt.push(a.y,b.y);}
+function grow(p,d,len,rad,depth,dd){
+  const e=p.clone().addScaledVector(d,len);
+  const n=Math.max(1,Math.round(rad*26));
+  for(let i=0;i<n;i++){
+    const o=new THREE.Vector3(rnd()-.5,0,rnd()-.5).multiplyScalar(i?rad*1.6:0);
+    seg(p.clone().add(o),e.clone().add(o.clone().multiplyScalar(.7)),dd,dd+len);
+  }
+  if(depth===0){tips.push(e);return;}
+  const k=rnd()<.3?3:2;
+  for(let i=0;i<k;i++){
+    const nd=d.clone().add(new THREE.Vector3(rnd()-.5,(rnd()-.5)*.5,rnd()-.5).multiplyScalar(1.2));
+    nd.y+=.12;nd.normalize();
+    grow(e,nd,len*(.74+rnd()*.08),rad*.68,depth-1,dd+len);
+  }
+}
+grow(new THREE.Vector3(0,0,0),new THREE.Vector3(0,1,0),1.5,.09,9,0);
+const maxY=Math.max(...hgt);
+
+const palettes=[
+  [0xff5a00,0xffee00],[0x2a3cff,0x8a5cff],[0x6a00ff,0xd04bff],[0xaa0000,0xff2a1a]
+].map(p=>p.map(c=>new THREE.Color(c)));
+const uniforms={uTime:{value:0},uFlow:{value:1},uBottom:{value:palettes[0][0].clone()},uTop:{value:palettes[0][1].clone()},uMaxY:{value:maxY}};
+
+const geo=new THREE.BufferGeometry();
+geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+geo.setAttribute('aDist',new THREE.Float32BufferAttribute(dist,1));
+geo.setAttribute('aH',new THREE.Float32BufferAttribute(hgt,1));
+const flowingLightMaterial=new THREE.ShaderMaterial({
+  uniforms,
+  vertexShader:`attribute float aDist;attribute float aH;varying float vD;varying float vH;
+    void main(){vD=aDist;vH=aH;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+  fragmentShader:`uniform float uTime,uFlow,uMaxY;uniform vec3 uBottom,uTop;varying float vD;varying float vH;
+    void main(){
+      float t=clamp(vH/uMaxY,0.0,1.0);
+      vec3 c=mix(uBottom,uTop,smoothstep(0.0,1.0,t))*(0.45+0.55*t);
+      float p=fract(vD*0.22-uTime*0.35);
+      float g=pow(max(0.0,1.0-abs(p-0.5)*2.0),6.0)*uFlow;
+      c+=vec3(1.0,0.95,0.85)*g*0.9;
+      gl_FragColor=vec4(c,1.0);
+    }`
+});
+const tree=new THREE.Group();
+tree.add(new THREE.LineSegments(geo,flowingLightMaterial));
+
+// glowing leaf points at branch tips
+const lp=[];tips.forEach(t=>{for(let i=0;i<3;i++)lp.push(t.x+(rnd()-.5)*.3,t.y+(rnd()-.5)*.3,t.z+(rnd()-.5)*.3);});
+const lg=new THREE.BufferGeometry();lg.setAttribute('position',new THREE.Float32BufferAttribute(lp,3));
+const lm=new THREE.PointsMaterial({size:.05,color:0xffffff,transparent:true,opacity:.75,blending:THREE.AdditiveBlending,depthWrite:false});
+tree.add(new THREE.Points(lg,lm));
+scene.add(tree);
+
+// orbit-style controls (drag + zoom)
+let theta=0,phi=1.35,radius=11,drag=false,lx=0,ly=0,moved=0;
+canvas.addEventListener('pointerdown',e=>{drag=true;moved=0;lx=e.clientX;ly=e.clientY;canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-lx,dy=e.clientY-ly;lx=e.clientX;ly=e.clientY;moved+=Math.abs(dx)+Math.abs(dy);theta-=dx*.006;phi=Math.min(2.2,Math.max(.7,phi-dy*.005));});
+canvas.addEventListener('pointerup',()=>{drag=false;if(moved<6)manual=(manual+1)%4,manualUntil=clock.getElapsedTime()+12;});
+canvas.addEventListener('wheel',e=>{e.preventDefault();radius=Math.min(20,Math.max(5,radius+e.deltaY*.01));},{passive:false});
+
+let manual=0,manualUntil=0;
+const clock=new THREE.Clock();
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
+addEventListener('resize',resize);resize();
+
+function animate(){
+  requestAnimationFrame(animate);
+  const elapsedTime=clock.getElapsedTime();
+  uniforms.uTime.value=elapsedTime;
+  uniforms.uFlow.value=reduce?0:1;
+  const idx=elapsedTime<manualUntil?manual:Math.floor(elapsedTime/5)%4;
+  uniforms.uBottom.value.lerp(palettes[idx][0],.04);
+  uniforms.uTop.value.lerp(palettes[idx][1],.04);
+  lm.color.copy(uniforms.uTop.value);
+  if(!reduce){
+    tree.rotation.x=Math.sin(elapsedTime)/12;
+    tree.rotation.z=Math.cos(elapsedTime+.5)/12;
+    if(!drag)theta+=.002;
+  }
+  camera.position.set(target.x+radius*Math.sin(phi)*Math.sin(theta),target.y+radius*Math.cos(phi),target.z+radius*Math.sin(phi)*Math.cos(theta));
+  camera.lookAt(target);
+  renderer.render(scene,camera);
+}
+animate();
+</script>
+</body>
+</html>
